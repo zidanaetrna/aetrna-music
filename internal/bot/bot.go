@@ -134,6 +134,7 @@ func (b *Bot) Start() error {
 
 	// Start HTTP server in a goroutine (non-blocking) so main.go signal handler works
 	go b.startInternalWebhookServer()
+	commands.StartYtdlpAutoUpdate()
 
 	return nil
 }
