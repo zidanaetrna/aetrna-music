@@ -175,7 +175,10 @@ function createApiRouter(context) {
                 let inputArgs;
                 if (useYtdlp) {
                     console.log(`[INFO] [VoiceServer] Starting yt-dlp piped stream for guild ${guildId}...`);
-                    const ytdlpArgs = ['-4', '--no-cache-dir', '--no-playlist', '--no-warnings', '--quiet', '-f', 'bestaudio/best', '-o', '-'];
+                    // --js-runtimes node: newer yt-dlp needs a JS runtime to solve YouTube's
+                    // challenges; without one it drops every audio format and fails with
+                    // "Requested format is not available". Same flag the Go side uses.
+                    const ytdlpArgs = ['-4', '--no-cache-dir', '--no-playlist', '--no-warnings', '--quiet', '--js-runtimes', 'node', '-f', 'bestaudio/best', '-o', '-'];
                     if (cookiesPath) ytdlpArgs.push('--cookies', cookiesPath);
                     ytdlpArgs.push(songUrl);
                     ytdlp = spawn('yt-dlp', ytdlpArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
