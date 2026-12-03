@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -83,16 +86,83 @@ func (c *Client) authenticate() error {
 	return nil
 }
 
-// ErrSpotifyOwnedPlaylist is returned for playlists made by Spotify itself
-// (Daily Mix, Discover Weekly, Release Radar, "This Is ...", Top 50...).
-// Since late 2024 the Web API answers 404 for these to third-party apps.
-var ErrSpotifyOwnedPlaylist = errors.New("Spotify doesn't let bots read its own playlists (Daily Mix, Discover Weekly, Release Radar, Top 50, This Is...). Add the songs to a playlist of your own and use that link instead")
+// ErrSpotifyOwnedPlaylist is returned for playlists made by Spotify itself that
+// can't be read at all. Since late 2024 the Web API answers 404 for every
+// Spotify-made playlist; editorial ones (Top 50, Today's Top Hits...) are still
+// readable through the public embed page, but personal ones (Daily Mix,
+// Discover Weekly, Release Radar, Top Songs/Wrapped) only exist when logged in.
+var ErrSpotifyOwnedPlaylist = errors.New("this is a personal playlist made by Spotify (Daily Mix, Discover Weekly, Release Radar, Top Songs), and Spotify doesn't share its songs with bots. Add the songs to a playlist of your own and use that link instead")
 
 // Endpoints, variables so tests can point them at a local server.
 var (
-	apiBase  = "https://api.spotify.com/v1"
-	tokenURL = "https://accounts.spotify.com/api/token"
+	apiBase   = "https://api.spotify.com/v1"
+	tokenURL  = "https://accounts.spotify.com/api/token"
+	embedBase = "https://open.spotify.com/embed"
 )
+
+// nextDataRe finds the JSON the embed page renders from.
+var nextDataRe = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
+
+// getEmbedPlaylistTracks reads a playlist's track list from Spotify's public
+// embed page. It is a fallback for playlists the Web API refuses: unofficial,
+// so it can break whenever Spotify changes the page, and it only sees what a
+// logged-out visitor sees (about the first 50-100 tracks).
+func (c *Client) getEmbedPlaylistTracks(playlistID string, maxTracks int) ([]SpotifyTrack, error) {
+	req, err := http.NewRequest("GET", embedBase+"/playlist/"+url.PathEscape(playlistID), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("spotify embed page returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+
+	m := nextDataRe.FindSubmatch(body)
+	if m == nil {
+		return nil, fmt.Errorf("spotify embed page layout changed (no __NEXT_DATA__)")
+	}
+	var data struct {
+		Props struct {
+			PageProps struct {
+				State struct {
+					Data struct {
+						Entity struct {
+							TrackList []struct {
+								Title    string `json:"title"`
+								Subtitle string `json:"subtitle"` // artists, comma separated
+							} `json:"trackList"`
+						} `json:"entity"`
+					} `json:"data"`
+				} `json:"state"`
+			} `json:"pageProps"`
+		} `json:"props"`
+	}
+	if err := json.Unmarshal(m[1], &data); err != nil {
+		return nil, fmt.Errorf("spotify embed page layout changed: %w", err)
+	}
+
+	var tracks []SpotifyTrack
+	for _, t := range data.Props.PageProps.State.Data.Entity.TrackList {
+		if t.Title == "" {
+			continue
+		}
+		artist := strings.TrimSpace(strings.Split(t.Subtitle, ",")[0])
+		tracks = append(tracks, SpotifyTrack{Name: t.Title, Artist: artist})
+		if len(tracks) >= maxTracks {
+			break
+		}
+	}
+	return tracks, nil
+}
 
 // spotifyOwnedPrefix starts the IDs of playlists Spotify generates or curates.
 const spotifyOwnedPrefix = "37i9dQZ"
@@ -218,7 +288,20 @@ func (c *Client) GetPlaylistTracks(spotifyURL string, maxTracks int) ([]SpotifyT
 	endpoint := fmt.Sprintf("%s/playlists/%s/tracks?limit=%d", apiBase, playlistID, maxTracks)
 	if err := c.getJSON(endpoint, &result); err != nil {
 		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && strings.HasPrefix(playlistID, spotifyOwnedPrefix) {
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+			return nil, err
+		}
+		// The API hides Spotify-made playlists (and private ones). Editorial
+		// playlists are still listed on the public embed page.
+		tracks, embedErr := c.getEmbedPlaylistTracks(playlistID, maxTracks)
+		if embedErr == nil && len(tracks) > 0 {
+			log.Printf("[INFO] [Spotify] Web API refused playlist %s; read %d tracks from the embed page", playlistID, len(tracks))
+			return tracks, nil
+		}
+		if embedErr != nil {
+			log.Printf("[WARN] [Spotify] Embed fallback failed for playlist %s: %v", playlistID, embedErr)
+		}
+		if strings.HasPrefix(playlistID, spotifyOwnedPrefix) {
 			return nil, ErrSpotifyOwnedPlaylist
 		}
 		return nil, err

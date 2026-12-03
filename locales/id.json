@@ -144,5 +144,5 @@
   "previous_none": "Tidak ada lagu sebelumnya.",
   "interaction_expired": "Tombol ini sudah kedaluwarsa. Pakai `/play` untuk mulai lagi.",
   "in_queue": "%d di antrean",
-  "spotify_owned_playlist": "Spotify ga ngizinin bot baca playlist buatan Spotify sendiri (Daily Mix, Discover Weekly, Release Radar, Top 50, This Is...). Masukin lagunya ke playlist kamu sendiri, terus pakai link playlist itu."
+  "spotify_owned_playlist": "Ini playlist personal buatan Spotify (Daily Mix, Discover Weekly, Release Radar, Top Songs/Wrapped), dan Spotify ga ngasih isinya ke bot. Masukin lagunya ke playlist kamu sendiri, terus pakai link playlist itu."
 }
