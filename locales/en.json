@@ -144,5 +144,7 @@
   "previous_none": "There's no previous track.",
   "interaction_expired": "That button has expired. Use `/play` to start again.",
   "in_queue": "%d in queue",
-  "spotify_owned_playlist": "This is a personal playlist made by Spotify (Daily Mix, Discover Weekly, Release Radar, Top Songs/Wrapped), and Spotify doesn't share its songs with bots. Add the songs to a playlist of your own and use that link instead."
+  "spotify_owned_playlist": "This is a personal playlist made by Spotify (Daily Mix, Discover Weekly, Release Radar, Top Songs/Wrapped), and Spotify doesn't share its songs with bots. Add the songs to a playlist of your own and use that link instead.",
+  "playlist_loading": "Adding %d more tracks from the playlist to the queue in the background.",
+  "playlist_queued": "Queued %d tracks from the playlist."
 }

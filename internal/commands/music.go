@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +80,8 @@ func SearchYouTube(query string, limit int, cookiesPath string, ytdlpClients str
 		"--no-warnings",
 		"--geo-bypass",
 		"--no-check-certificates",
+		// Playlist links: don't page through thousands of entries we'd drop anyway
+		"--playlist-end", strconv.Itoa(MaxPlaylistTracks),
 	}
 
 	if fi, err := os.Stat(cookiesPath); err == nil && fi.Size() > 100 {

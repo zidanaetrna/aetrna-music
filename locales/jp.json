@@ -144,5 +144,7 @@
   "previous_none": "前の曲はありません。",
   "interaction_expired": "このボタンは期限切れです。`/play` からやり直してください。",
   "in_queue": "キューに%d曲",
-  "spotify_owned_playlist": "これは Spotify が作った個人向けプレイリスト (Daily Mix、Discover Weekly、Release Radar、Top Songs/まとめ) で、Spotify は Bot に曲を公開していません。曲を自分のプレイリストに追加して、そのリンクを使ってください。"
+  "spotify_owned_playlist": "これは Spotify が作った個人向けプレイリスト (Daily Mix、Discover Weekly、Release Radar、Top Songs/まとめ) で、Spotify は Bot に曲を公開していません。曲を自分のプレイリストに追加して、そのリンクを使ってください。",
+  "playlist_loading": "プレイリストの残り %d 曲をバックグラウンドでキューに追加しています。",
+  "playlist_queued": "プレイリストから %d 曲をキューに追加しました。"
 }

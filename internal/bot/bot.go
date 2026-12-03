@@ -399,6 +399,11 @@ func (b *Bot) handleProxiedPlay(i *discordgo.InteractionCreate, p ProxiedInterac
 
 	queue := b.store.Get(p.GuildID)
 	var songs []music.Song
+	loadingInBackground := 0 // Spotify playlist tracks still being looked up
+	isYouTubePlaylist := commands.IsYouTubePlaylistURL(query)
+	if !isYouTubePlaylist {
+		query = commands.StripYouTubePlaylist(query)
+	}
 
 	isSpotifyPlaylist := strings.Contains(query, "spotify.com/playlist/") || strings.Contains(query, "spotify.com/album/")
 	isSpotifyTrack := strings.Contains(query, "spotify.com/track/")
@@ -421,6 +426,7 @@ func (b *Bot) handleProxiedPlay(i *discordgo.InteractionCreate, p ProxiedInterac
 			}
 
 			log.Printf("[INFO] [Bot] Found %d tracks in Spotify playlist", len(tracks))
+			loadingInBackground = len(tracks) - 1
 
 			// Resolve first track synchronously for immediate playback
 			firstQuery := fmt.Sprintf("%s - %s", tracks[0].Artist, tracks[0].Name)
@@ -482,22 +488,43 @@ func (b *Bot) handleProxiedPlay(i *discordgo.InteractionCreate, p ProxiedInterac
 		songs = ytSongs
 	}
 
-	song := songs[0]
-	song.RequestedBy = p.UserID
-	song.ChannelID = p.MemberVoiceChannelID
-	song.TextChannelID = p.ChannelID
+	// A YouTube playlist link queues every track; anything else plays the
+	// first (best ranked) result only.
+	if !isYouTubePlaylist {
+		songs = songs[:1]
+	} else if len(songs) > commands.MaxPlaylistTracks {
+		songs = songs[:commands.MaxPlaylistTracks]
+	}
 
 	queue.VoiceChannelID = p.MemberVoiceChannelID
-	song.Position = queue.AddSong(song)
+	for idx := range songs {
+		songs[idx].RequestedBy = p.UserID
+		songs[idx].ChannelID = p.MemberVoiceChannelID
+		songs[idx].TextChannelID = p.ChannelID
+		songs[idx].Position = queue.AddSong(songs[idx])
+	}
+	song := songs[0]
+
+	// Say how much of a playlist was queued, so the card showing only the
+	// first track doesn't look like the rest went missing.
+	var content string
+	switch {
+	case loadingInBackground > 0:
+		content = i18n.Globali18n.T(lang, "playlist_loading", loadingInBackground)
+	case len(songs) > 1:
+		content = i18n.Globali18n.T(lang, "playlist_queued", len(songs))
+	}
 
 	// EnsurePlaying checks the real loop state, so an idle queue whose
 	// IsPlaying flag went stale still starts playback instead of just queueing.
 	if !queue.EnsurePlaying() {
 		followup(&discordgo.WebhookParams{
-			Embeds: []*discordgo.MessageEmbed{commands.CreateAddedToQueueEmbed(&song, queue, lang)},
+			Content: content,
+			Embeds:  []*discordgo.MessageEmbed{commands.CreateAddedToQueueEmbed(&song, queue, lang)},
 		})
 	} else {
 		followup(&discordgo.WebhookParams{
+			Content:    content,
 			Embeds:     []*discordgo.MessageEmbed{commands.CreateNowPlayingEmbed(&song, queue, lang)},
 			Components: commands.CreateControlButtons(queue.IsPaused, lang),
 		})
