@@ -3,6 +3,7 @@ package spotify
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -54,7 +55,7 @@ func (c *Client) authenticate() error {
 	data := url.Values{}
 	data.Set("grant_type", "client_credentials")
 
-	req, err := http.NewRequest("POST", "https://accounts.spotify.com/api/token", strings.NewReader(data.Encode()))
+	req, err := http.NewRequest("POST", tokenURL, strings.NewReader(data.Encode()))
 	if err != nil {
 		return err
 	}
@@ -80,6 +81,63 @@ func (c *Client) authenticate() error {
 	c.accessToken = tokenRes.AccessToken
 	c.tokenExpiry = time.Now().Add(time.Duration(tokenRes.ExpiresIn-60) * time.Second)
 	return nil
+}
+
+// ErrSpotifyOwnedPlaylist is returned for playlists made by Spotify itself
+// (Daily Mix, Discover Weekly, Release Radar, "This Is ...", Top 50...).
+// Since late 2024 the Web API answers 404 for these to third-party apps.
+var ErrSpotifyOwnedPlaylist = errors.New("Spotify doesn't let bots read its own playlists (Daily Mix, Discover Weekly, Release Radar, Top 50, This Is...). Add the songs to a playlist of your own and use that link instead")
+
+// Endpoints, variables so tests can point them at a local server.
+var (
+	apiBase  = "https://api.spotify.com/v1"
+	tokenURL = "https://accounts.spotify.com/api/token"
+)
+
+// spotifyOwnedPrefix starts the IDs of playlists Spotify generates or curates.
+const spotifyOwnedPrefix = "37i9dQZ"
+
+// APIError is an error response from the Spotify Web API.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("Spotify API error %d: %s", e.Status, e.Message)
+}
+
+// getJSON GETs a Web API endpoint and decodes the body into out. Error
+// responses become errors instead of decoding into an empty result.
+func (c *Client) getJSON(endpoint string, out interface{}) error {
+	req, err := http.NewRequest("GET", endpoint, nil)
+	if err != nil {
+		return err
+	}
+	c.mu.RLock()
+	req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	c.mu.RUnlock()
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		var apiErr struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&apiErr)
+		msg := apiErr.Error.Message
+		if msg == "" {
+			msg = resp.Status
+		}
+		return &APIError{Status: resp.StatusCode, Message: msg}
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 func (c *Client) IsEnabled() bool {
@@ -109,24 +167,12 @@ func (c *Client) GetTrack(spotifyURL string) (*SpotifyTrack, error) {
 		return nil, err
 	}
 
-	req, _ := http.NewRequest("GET", "https://api.spotify.com/v1/tracks/"+trackID, nil)
-	req.Header.Set("Authorization", "Bearer "+c.accessToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
+	var result apiTrack
+	if err := c.getJSON(apiBase+"/tracks/"+trackID, &result); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	var result struct {
-		Name    string `json:"name"`
-		Artists []struct {
-			Name string `json:"name"`
-		} `json:"artists"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
+	if result.Name == "" {
+		return nil, fmt.Errorf("Spotify returned a track without a name")
 	}
 
 	artistName := "Unknown Artist"
@@ -137,54 +183,87 @@ func (c *Client) GetTrack(spotifyURL string) (*SpotifyTrack, error) {
 	return &SpotifyTrack{Name: result.Name, Artist: artistName}, nil
 }
 
+type apiTrack struct {
+	Name    string `json:"name"`
+	Artists []struct {
+		Name string `json:"name"`
+	} `json:"artists"`
+}
+
+// GetPlaylistTracks returns the tracks of a Spotify playlist or album URL.
 func (c *Client) GetPlaylistTracks(spotifyURL string, maxTracks int) ([]SpotifyTrack, error) {
 	if !c.IsEnabled() {
 		return nil, fmt.Errorf("spotify client not configured")
+	}
+	if strings.Contains(spotifyURL, "/album/") {
+		return c.getAlbumTracks(spotifyURL, maxTracks)
 	}
 
 	playlistID := ExtractID(spotifyURL, "playlist")
 	if playlistID == "" {
 		return nil, fmt.Errorf("invalid spotify playlist url")
 	}
-
+	if maxTracks <= 0 || maxTracks > 100 {
+		maxTracks = 100 // API maximum per page
+	}
 	if err := c.authenticate(); err != nil {
 		return nil, err
 	}
 
-	reqURL := fmt.Sprintf("https://api.spotify.com/v1/playlists/%s/tracks?limit=%d", playlistID, maxTracks)
-	req, _ := http.NewRequest("GET", reqURL, nil)
-	req.Header.Set("Authorization", "Bearer "+c.accessToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
 	var result struct {
 		Items []struct {
-			Track struct {
-				Name    string `json:"name"`
-				Artists []struct {
-					Name string `json:"name"`
-				} `json:"artists"`
-			} `json:"track"`
+			Track *apiTrack `json:"track"`
 		} `json:"items"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	endpoint := fmt.Sprintf("%s/playlists/%s/tracks?limit=%d", apiBase, playlistID, maxTracks)
+	if err := c.getJSON(endpoint, &result); err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && strings.HasPrefix(playlistID, spotifyOwnedPrefix) {
+			return nil, ErrSpotifyOwnedPlaylist
+		}
 		return nil, err
 	}
 
-	var tracks []SpotifyTrack
+	var items []apiTrack
 	for _, item := range result.Items {
-		if item.Track.Name != "" && len(item.Track.Artists) > 0 {
-			tracks = append(tracks, SpotifyTrack{
-				Name:   item.Track.Name,
-				Artist: item.Track.Artists[0].Name,
-			})
+		if item.Track != nil { // removed or local-only tracks come back as null
+			items = append(items, *item.Track)
 		}
 	}
+	return toTracks(items)
+}
 
+func (c *Client) getAlbumTracks(spotifyURL string, maxTracks int) ([]SpotifyTrack, error) {
+	albumID := ExtractID(spotifyURL, "album")
+	if albumID == "" {
+		return nil, fmt.Errorf("invalid spotify album url")
+	}
+	if maxTracks <= 0 || maxTracks > 50 {
+		maxTracks = 50 // API maximum per page for albums
+	}
+	if err := c.authenticate(); err != nil {
+		return nil, err
+	}
+
+	var result struct {
+		Items []apiTrack `json:"items"`
+	}
+	endpoint := fmt.Sprintf("%s/albums/%s/tracks?limit=%d", apiBase, albumID, maxTracks)
+	if err := c.getJSON(endpoint, &result); err != nil {
+		return nil, err
+	}
+	return toTracks(result.Items)
+}
+
+func toTracks(items []apiTrack) ([]SpotifyTrack, error) {
+	var tracks []SpotifyTrack
+	for _, t := range items {
+		if t.Name != "" && len(t.Artists) > 0 {
+			tracks = append(tracks, SpotifyTrack{Name: t.Name, Artist: t.Artists[0].Name})
+		}
+	}
+	if len(tracks) == 0 {
+		return nil, fmt.Errorf("it has no playable tracks")
+	}
 	return tracks, nil
 }

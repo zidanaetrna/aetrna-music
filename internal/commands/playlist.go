@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 
 	"aetrna-music/internal/i18n"
 	"aetrna-music/internal/music"
+	"aetrna-music/internal/spotify"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -151,7 +153,7 @@ func (h *Handler) HandlePlaylistAddTrack(s *discordgo.Session, i *discordgo.Inte
 	if strings.Contains(query, "spotify.com/playlist/") && h.spotifyCl != nil && h.spotifyCl.IsEnabled() {
 		tracks, err := h.spotifyCl.GetPlaylistTracks(query, 100)
 		if err != nil || len(tracks) == 0 {
-			sendPlaylistResponse(s, i, fmt.Sprintf("Couldn't load the Spotify playlist: %v", err), true)
+			sendPlaylistResponse(s, i, SpotifyPlaylistErrorMessage(lang, err), true)
 			return
 		}
 
@@ -395,4 +397,13 @@ func (h *Handler) HandlePlaylistDelete(s *discordgo.Session, i *discordgo.Intera
 	}
 
 	sendPlaylistResponse(s, i, i18n.Globali18n.T(lang, "playlist_deleted", name), false)
+}
+
+// SpotifyPlaylistErrorMessage explains why a Spotify playlist couldn't be
+// loaded, in the server's language.
+func SpotifyPlaylistErrorMessage(lang string, err error) string {
+	if errors.Is(err, spotify.ErrSpotifyOwnedPlaylist) {
+		return i18n.Globali18n.T(lang, "spotify_owned_playlist")
+	}
+	return i18n.Globali18n.T(lang, "spotify_playlist_error", err)
 }

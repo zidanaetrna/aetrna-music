@@ -143,5 +143,6 @@
   "previous_playing": "Playing the previous track.",
   "previous_none": "There's no previous track.",
   "interaction_expired": "That button has expired. Use `/play` to start again.",
-  "in_queue": "%d in queue"
+  "in_queue": "%d in queue",
+  "spotify_owned_playlist": "Spotify doesn't let bots read its own playlists (Daily Mix, Discover Weekly, Release Radar, Top 50, This Is...). Add the songs to a playlist of your own and use that link instead."
 }

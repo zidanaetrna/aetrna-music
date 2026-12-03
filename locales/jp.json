@@ -143,5 +143,6 @@
   "previous_playing": "前の曲を再生します。",
   "previous_none": "前の曲はありません。",
   "interaction_expired": "このボタンは期限切れです。`/play` からやり直してください。",
-  "in_queue": "キューに%d曲"
+  "in_queue": "キューに%d曲",
+  "spotify_owned_playlist": "Spotify が作ったプレイリスト (Daily Mix、Discover Weekly、Release Radar、Top 50、This Is...) は Bot から読み込めません。曲を自分のプレイリストに追加して、そのリンクを使ってください。"
 }

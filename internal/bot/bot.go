@@ -416,7 +416,7 @@ func (b *Bot) handleProxiedPlay(i *discordgo.InteractionCreate, p ProxiedInterac
 			tracks, err := b.spotify.GetPlaylistTracks(query, 50)
 			if err != nil || len(tracks) == 0 {
 				log.Printf("[WARN] [Bot] Failed to resolve Spotify playlist: %v", err)
-				followup(&discordgo.WebhookParams{Content: i18n.Globali18n.T(lang, "spotify_playlist_error", err)})
+				followup(&discordgo.WebhookParams{Content: commands.SpotifyPlaylistErrorMessage(lang, err)})
 				return
 			}
 

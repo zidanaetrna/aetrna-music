@@ -143,5 +143,6 @@
   "previous_playing": "Memutar lagu sebelumnya.",
   "previous_none": "Tidak ada lagu sebelumnya.",
   "interaction_expired": "Tombol ini sudah kedaluwarsa. Pakai `/play` untuk mulai lagi.",
-  "in_queue": "%d di antrean"
+  "in_queue": "%d di antrean",
+  "spotify_owned_playlist": "Spotify ga ngizinin bot baca playlist buatan Spotify sendiri (Daily Mix, Discover Weekly, Release Radar, Top 50, This Is...). Masukin lagunya ke playlist kamu sendiri, terus pakai link playlist itu."
 }
