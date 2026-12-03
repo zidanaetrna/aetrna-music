@@ -443,23 +443,35 @@ func (b *Bot) handleProxiedPlay(i *discordgo.InteractionCreate, p ProxiedInterac
 
 			// Queue remaining tracks asynchronously in background
 			stopCount := queue.StopCount()
+			// A few lookups run at once, paced across all guilds so big
+			// playlists never burst requests at YouTube; songs still join the
+			// queue in playlist order.
 			go func() {
-				for _, trk := range tracks[1:] {
-					tQuery := fmt.Sprintf("%s - %s", trk.Artist, trk.Name)
-					sSongs, err := commands.SearchYouTube(tQuery, 5, b.cfg.CookiesPath, b.cfg.YtdlpClients)
-					if queue.StopCount() != stopCount {
-						log.Printf("[INFO] [Bot] Playback stopped, abandoning Spotify playlist load for guild %s", p.GuildID)
-						return
-					}
-					if err == nil && len(sSongs) > 0 {
-						sSong := sSongs[0]
+				rest := tracks[1:]
+				stopped := func() bool { return queue.StopCount() != stopCount }
+				commands.ResolveInOrder(len(rest),
+					func(idx int) (music.Song, bool) {
+						tQuery := fmt.Sprintf("%s - %s", rest[idx].Artist, rest[idx].Name)
+						sSongs, err := commands.SearchYouTube(tQuery, 5, b.cfg.CookiesPath, b.cfg.YtdlpClients)
+						if err != nil || len(sSongs) == 0 {
+							log.Printf("[WARN] [Bot] No YouTube match for Spotify track '%s': %v", tQuery, err)
+							return music.Song{}, false
+						}
+						return sSongs[0], true
+					},
+					func(sSong music.Song) {
 						sSong.RequestedBy = p.UserID
 						sSong.ChannelID = p.MemberVoiceChannelID
 						sSong.TextChannelID = p.ChannelID
 						queue.AddSong(sSong)
 						// The queue may have run dry while this track was resolving
 						queue.EnsurePlaying()
-					}
+					},
+					stopped,
+				)
+				if stopped() {
+					log.Printf("[INFO] [Bot] Playback stopped, abandoned Spotify playlist load for guild %s", p.GuildID)
+					return
 				}
 				log.Printf("[INFO] [Bot] Spotify playlist loaded (%d tracks) for guild %s", len(tracks), p.GuildID)
 			}()
